@@ -211,8 +211,121 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function loadAndPlay(seed) {
-  // Proven recipe: unlock → seed → stay disengaged
+function readUiVolume() {
+  const v = Number($("ccVol")?.value);
+  return Number.isFinite(v) ? v : 100;
+}
+
+function readUiReverb() {
+  const v = Number($("ccRev")?.value);
+  return Number.isFinite(v) ? v : 40;
+}
+
+/** Unlocked seed prediction (engines / tempo / scale / tonic from the seed alone). */
+function snapshotOrig(seed, item = {}) {
+  let patch = null;
+  try {
+    patch = patchAsDict(generatePatch(parseSeed(seed)));
+  } catch (_) {}
+  const engines =
+    item.engines ||
+    (item.tracks || []).map((t) => (typeof t === "string" ? t : t.engine)) ||
+    patch?.tracks?.map((t) => t.engine) ||
+    [];
+  const scaleIdx = item.scale_idx ?? patch?.scale_idx ?? null;
+  return {
+    tempo_bpm: item.tempo_bpm ?? patch?.tempo_bpm ?? null,
+    scale_idx: scaleIdx,
+    scale_name:
+      item.scale_name ||
+      patch?.scale_name ||
+      (scaleIdx != null ? SCALE_NAMES[scaleIdx] : null),
+    tonic: item.tonic ?? patch?.tonic ?? null,
+    patch_mode: item.patch_mode ?? patch?.patch_mode ?? null,
+    engines: Array.isArray(engines) ? engines.filter(Boolean) : [],
+    play_style:
+      item.play_style ??
+      ((item.patch_mode ?? patch?.patch_mode) === 2 ? "oneoff" : "loop"),
+  };
+}
+
+/** Live mix state at heart-time (scale/root/volume/reverb). Tempo is stored for display only. */
+function snapshotMods(orig = {}) {
+  const scaleFromUi =
+    $("ccScale")?.value !== "" && $("ccScale")?.value != null
+      ? Number($("ccScale").value)
+      : null;
+  const tonicFromUi =
+    $("ccTonic")?.value !== "" && $("ccTonic")?.value != null
+      ? Number($("ccTonic").value)
+      : null;
+  return {
+    scale_idx: lastLive?.scale_idx ?? scaleFromUi ?? orig.scale_idx ?? null,
+    tonic: lastLive?.tonic ?? tonicFromUi ?? orig.tonic ?? null,
+    volume: readUiVolume(),
+    reverb: readUiReverb(),
+    tempo_bpm: lastLive?.tempo_bpm ?? orig.tempo_bpm ?? null,
+  };
+}
+
+function modsDifferFromOrig(orig, mods) {
+  if (!orig || !mods) return false;
+  if (mods.scale_idx != null && orig.scale_idx != null && mods.scale_idx !== orig.scale_idx)
+    return true;
+  if (mods.tonic != null && orig.tonic != null && mods.tonic !== orig.tonic) return true;
+  // Volume/reverb are mix state — treat non-defaults as a "modif" take
+  if (mods.volume != null && mods.volume !== 100) return true;
+  if (mods.reverb != null && mods.reverb !== 40) return true;
+  return false;
+}
+
+function formatModsLabel(mods) {
+  if (!mods) return "";
+  const bits = [];
+  if (mods.scale_idx != null) bits.push(SCALE_NAMES[mods.scale_idx] || `scale ${mods.scale_idx}`);
+  if (mods.tonic != null && mods.tonic >= 0 && mods.tonic < 12)
+    bits.push(`tonic ${TONIC_NAMES[mods.tonic]}`);
+  if (mods.volume != null) bits.push(`vol ${mods.volume}`);
+  if (mods.reverb != null && mods.reverb !== 40) bits.push(`rev ${mods.reverb}`);
+  if (mods.tempo_bpm != null) bits.push(`${Number(mods.tempo_bpm).toFixed(0)} BPM`);
+  return bits.join(" · ");
+}
+
+async function applyPlaybackMods(mods) {
+  if (!mods) return;
+  await sleep(250);
+  if (mods.scale_idx != null) {
+    const cc = SCALE_CC9[mods.scale_idx] ?? 0;
+    await sendCC(1, 9, cc);
+    if ($("ccScale")) $("ccScale").value = String(mods.scale_idx);
+    if (lastLive) lastLive.scale_idx = mods.scale_idx;
+  }
+  if (mods.tonic != null) {
+    await sendNotePulse(1, 60 + (mods.tonic % 12), 100, 80);
+    if ($("ccTonic")) $("ccTonic").value = String(mods.tonic % 12);
+    if (lastLive) lastLive.tonic = mods.tonic % 12;
+  }
+  if (mods.volume != null) {
+    await sendCC(volReverbChannels(), 7, mods.volume);
+    if ($("ccVol")) {
+      $("ccVol").value = String(mods.volume);
+      if ($("ccVolVal")) $("ccVolVal").textContent = String(mods.volume);
+    }
+  }
+  if (mods.reverb != null) {
+    await sendCC(volReverbChannels(), 91, mods.reverb);
+    if ($("ccRev")) {
+      $("ccRev").value = String(mods.reverb);
+      if ($("ccRevVal")) $("ccRevVal").textContent = String(mods.reverb);
+    }
+  }
+  log(
+    `applied mods: ${formatModsLabel(mods) || "—"} (tempo from seed; not set via MIDI)`
+  );
+}
+
+async function loadAndPlay(seed, { mods = null } = {}) {
+  // Proven recipe: unlock → seed → stay disengaged → optional mix mods
   sendUnlock();
   await sleep(350);
   sendSeed(seed);
@@ -221,6 +334,15 @@ async function loadAndPlay(seed) {
   $("seedInput").value = seedStr;
   syncSeedPhrasePreview();
   lastLive = { ...(lastLive || {}), seed: seedStr, engines: lastLive?.engines || [] };
+  if (mods) {
+    await applyPlaybackMods(mods);
+    lastLive = {
+      ...lastLive,
+      scale_idx: mods.scale_idx ?? lastLive.scale_idx,
+      tonic: mods.tonic ?? lastLive.tonic,
+      tempo_bpm: mods.tempo_bpm ?? lastLive.tempo_bpm,
+    };
+  }
   setAudition(seedStr);
   renderLive();
 }
@@ -624,6 +746,9 @@ function cardHtml(item, { favorite = false } = {}) {
   const phrase = item.phrase || phraseFor(seed);
   const rating = item.rating || favoriteRating(seed);
   const note = item.note || findFavorite(seed)?.note || "";
+  const orig = item.orig || null;
+  const mods = item.mods || null;
+  const hasMods = !!(item.has_mods || (mods && modsDifferFromOrig(orig || item, mods)));
   const engines = item.engines
     ? Array.isArray(item.engines) && item.engines[0]?.engine
       ? item.engines.map((t) => t.engine).join(", ")
@@ -635,22 +760,30 @@ function cardHtml(item, { favorite = false } = {}) {
     item.track_count != null
       ? item.track_count
       : (item.tracks || item.engines || []).length || null;
-  const tempo = item.tempo_bpm != null ? `${Number(item.tempo_bpm).toFixed(1)} BPM` : "";
-  const mode = item.patch_mode != null ? `patch ${item.patch_mode}` : "";
+  const tempo =
+    (orig?.tempo_bpm ?? item.tempo_bpm) != null
+      ? `${Number(orig?.tempo_bpm ?? item.tempo_bpm).toFixed(1)} BPM`
+      : "";
+  const mode = (orig?.patch_mode ?? item.patch_mode) != null
+    ? `patch ${orig?.patch_mode ?? item.patch_mode}`
+    : "";
   const play =
-    item.play_style === "oneoff" || item.patch_mode === 2
+    item.play_style === "oneoff" || item.patch_mode === 2 || orig?.play_style === "oneoff"
       ? "one-off"
-      : item.play_style === "loop" || (item.patch_mode != null && item.patch_mode !== 2)
+      : item.play_style === "loop" ||
+          orig?.play_style === "loop" ||
+          (item.patch_mode != null && item.patch_mode !== 2)
         ? "loop"
         : "";
-  const scale = item.scale_name ? `scale ${item.scale_name}` : "";
+  const scale = (orig?.scale_name || item.scale_name)
+    ? `scale ${orig?.scale_name || item.scale_name}`
+    : "";
   const tracks = n != null ? `${n} track${n === 1 ? "" : "s"}` : "";
   const rateBadge =
     rating === "like" ? "liked" : rating === "dislike" ? "disliked" : "";
   const active = activeSeed === seed ? " is-active" : "";
   const noteEsc = String(note).replace(/"/g, "&quot;");
-  const engList = engines || "";
-  // Host prediction already in search hits; for library fall back to stored engines.
+  const engList = engines || (orig?.engines || []).join(", ");
   const predict =
     engList ||
     (() => {
@@ -662,6 +795,13 @@ function cardHtml(item, { favorite = false } = {}) {
         return "";
       }
     })();
+  const modsLine = hasMods && mods ? formatModsLabel(mods) : "";
+  const sendBtns = favorite
+    ? hasMods
+      ? `<button type="button" data-act="send-orig" title="Seed only (unlocked)">Orig</button>
+         <button type="button" data-act="send-mod" title="Seed + scale/root/volume as hearted">Modif</button>`
+      : `<button type="button" data-act="send-orig">Send</button>`
+    : `<button type="button" data-act="send">Send</button>`;
   return `
     <article class="card ${rateBadge}${active}" data-seed="${seed}">
       <div class="seed-block">
@@ -669,6 +809,11 @@ function cardHtml(item, { favorite = false } = {}) {
         <div class="seed">${seed}</div>
       </div>
       <div class="meta">${[play, scale, tracks, tempo, mode, predict ? `engines ${predict}` : ""].filter(Boolean).join(" · ")}</div>
+      ${
+        modsLine
+          ? `<div class="meta mods-meta"><span class="mods-tag">modif</span> ${modsLine}</div>`
+          : ""
+      }
       ${
         favorite
           ? `<label class="note-field"><span class="sr-only">Note</span>
@@ -680,7 +825,7 @@ function cardHtml(item, { favorite = false } = {}) {
           <button type="button" class="icon-btn ${rating === "like" ? "is-on" : ""}" data-act="like" title="Like (L)" aria-label="Like">${ICON_HEART}</button>
           <button type="button" class="icon-btn ${rating === "dislike" ? "is-on" : ""}" data-act="dislike" title="Dislike (D)" aria-label="Dislike">${ICON_DOWN}</button>
         </div>
-        <button type="button" data-act="send">Send</button>
+        ${sendBtns}
         <button type="button" class="ghost" data-act="copy" title="Copy phrase">Copy</button>
         ${favorite ? `<button type="button" class="ghost" data-act="del">Remove</button>` : ""}
       </div>
@@ -698,10 +843,16 @@ function bindCardActions(root, getItem) {
       const item = getItem(seed);
       const act = btn.dataset.act;
       try {
-        if (act === "send") {
+        if (act === "send" || act === "send-orig") {
           await loadAndPlay(parseSeed(seed));
           setAudition(seed, item);
-          toast(`Sent ${seed}`);
+          toast(`Sent orig ${seed}`);
+        }
+        if (act === "send-mod") {
+          const mods = item?.mods || snapshotMods(item?.orig || {});
+          await loadAndPlay(parseSeed(seed), { mods });
+          setAudition(seed, item);
+          toast(`Sent modif ${seed}`);
         }
         if (act === "copy") {
           await copyText(`${phraseFor(seed)} ${seed}`, "Phrase + hex copied");
@@ -748,26 +899,42 @@ function saveNote(seed, note, item = {}) {
   renderFavorites(loadFavorites());
 }
 
-function upsertFavorite(item, rating) {
-  const engines =
-    item.engines ||
-    (item.tracks || []).map((t) => (typeof t === "string" ? t : t.engine)) ||
-    (lastLive?.engines || []).map((e) => e.name);
+function upsertFavorite(item, rating, { captureMods = false } = {}) {
   const seed = normalizeSeedKey(item.seed || lastLive?.seed);
   if (!seed) throw new Error("seed required");
   const existing = findFavorite(seed);
+  const orig = item.orig || existing?.orig || snapshotOrig(seed, item);
+  // Capture live mix only when hearting/disliking — not on note edits.
+  let mods = existing?.mods || null;
+  if (captureMods) mods = snapshotMods(orig);
+  else if (item.mods !== undefined) mods = item.mods;
+  const hasMods = modsDifferFromOrig(orig, mods);
+  const engines =
+    orig.engines?.length
+      ? orig.engines
+      : item.engines ||
+        (item.tracks || []).map((t) => (typeof t === "string" ? t : t.engine)) ||
+        (lastLive?.engines || []).map((e) => e.name) ||
+        existing?.engines ||
+        [];
   const body = {
     seed,
     phrase: item.phrase || existing?.phrase || phraseFor(seed),
     label: item.label ?? existing?.label,
-    patch_mode: item.patch_mode ?? existing?.patch_mode ?? lastLive?.patch_mode ?? null,
-    tempo_bpm: item.tempo_bpm ?? existing?.tempo_bpm ?? lastLive?.tempo_bpm ?? null,
-    scale_name: item.scale_name || existing?.scale_name || liveScaleName() || null,
-    engines: engines?.length ? engines : existing?.engines || [],
+    patch_mode: orig.patch_mode ?? item.patch_mode ?? existing?.patch_mode ?? null,
+    tempo_bpm: orig.tempo_bpm ?? item.tempo_bpm ?? existing?.tempo_bpm ?? null,
+    scale_name: orig.scale_name || item.scale_name || existing?.scale_name || null,
+    scale_idx: orig.scale_idx ?? item.scale_idx ?? existing?.scale_idx ?? null,
+    tonic: orig.tonic ?? item.tonic ?? existing?.tonic ?? null,
+    engines: Array.isArray(engines) ? engines.filter(Boolean) : [],
     play_style:
+      orig.play_style ??
       item.play_style ??
       existing?.play_style ??
-      (item.patch_mode === 2 ? "oneoff" : item.patch_mode != null ? "loop" : null),
+      (orig.patch_mode === 2 ? "oneoff" : "loop"),
+    orig,
+    mods,
+    has_mods: hasMods,
     source: item.source || existing?.source || "ui",
     note: item.note != null ? item.note : existing?.note || "",
     rating,
@@ -794,9 +961,12 @@ async function rateItem(item, rating, { advance = false } = {}) {
     refreshAfterRate();
     return;
   }
-  const body = upsertFavorite({ ...item, seed }, rating);
+  const body = upsertFavorite({ ...item, seed }, rating, { captureMods: true });
   log(`${rating} ${body.seed} → library`);
-  toast(rating === "like" ? `Liked ${body.seed}` : `Disliked ${body.seed}`);
+  const modHint = body.has_mods ? " (orig + modif saved)" : "";
+  toast(
+    rating === "like" ? `Liked ${body.seed}${modHint}` : `Disliked ${body.seed}`
+  );
   refreshAfterRate();
   if (nextItem) {
     if (auditionBusy) return;

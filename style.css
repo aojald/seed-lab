@@ -430,6 +430,23 @@ button:disabled { opacity: 0.38; cursor: not-allowed; transform: none; }
 .card.liked .phrase { color: var(--accent-ink); }
 .card.disliked { opacity: 0.72; }
 .card.disliked .phrase { color: var(--muted); }
+.mods-meta {
+  grid-column: 1;
+  font-size: 0.8rem !important;
+  color: var(--accent-ink) !important;
+}
+.mods-tag {
+  display: inline-block;
+  margin-right: 0.35rem;
+  padding: 0.05rem 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  background: rgba(15, 107, 92, 0.12);
+  border-radius: var(--radius);
+}
 
 .rate {
   display: inline-flex;
