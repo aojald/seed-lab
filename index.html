@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Syne:wght@500;600;700&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css?v=15" />
+  <link rel="stylesheet" href="./style.css?v=16" />
 </head>
 <body>
   <div class="atmosphere" aria-hidden="true"></div>
@@ -21,6 +21,7 @@
       <a href="#search" data-nav="search">Search</a>
       <a href="#device" data-nav="device">Device</a>
       <a href="#library" data-nav="library">Library <span id="libCount" class="nav-count" hidden></span></a>
+      <a href="#help" data-nav="help">Help</a>
     </nav>
     <div class="device-bar">
       <span id="midiStatus" class="status muted">Web MIDI off</span>
@@ -256,10 +257,89 @@
       </div>
       <div id="favorites" class="list library-list"></div>
     </section>
+
+    <!-- HELP -->
+    <section id="page-help" class="page help-page" data-page="help" hidden>
+      <header class="page-head">
+        <h1>Help</h1>
+        <p class="lede">How Seed Lab talks to your RND Synth — quick tour.</p>
+      </header>
+
+      <div class="help-body">
+        <article class="help-block">
+          <h2>Getting started</h2>
+          <ol>
+            <li>Plug the RND into <strong>this computer</strong> over USB.</li>
+            <li>Open the page in <strong>Chrome or Edge</strong> (Web MIDI + SysEx).</li>
+            <li>Click <strong>Connect</strong> in the top bar and allow MIDI access.</li>
+          </ol>
+          <p>Search and the library run entirely in your browser. Nothing is uploaded to a server.</p>
+        </article>
+
+        <article class="help-block">
+          <h2>Seeds</h2>
+          <p>
+            Every patch is a 32-bit <strong>seed</strong> (shown as hex, e.g. <code>0x5bc2e5a1</code>).
+            The same value also appears as a <strong>3-word phrase</strong> — you can type or copy either form.
+          </p>
+        </article>
+
+        <article class="help-block">
+          <h2>Search</h2>
+          <p>
+            Set filters (engine, scale, tempo, play style, track count…), then <strong>Search</strong>.
+            Hits are scanned locally with Web Workers. <strong>Continue</strong> picks up after the last range;
+            <strong>Hide already rated</strong> keeps liked/disliked seeds out of the list.
+          </p>
+          <p>From a hit: <strong>Send</strong> loads it on the RND; heart / thumbs-down rates it into the library.</p>
+        </article>
+
+        <article class="help-block">
+          <h2>Keyboard (Search)</h2>
+          <p class="help-note">When focus is not in a text field:</p>
+          <dl class="help-keys">
+            <div><dt>J / ↓</dt><dd>Next hit and send</dd></div>
+            <div><dt>K / ↑</dt><dd>Previous hit and send</dd></div>
+            <div><dt>Space</dt><dd>Re-send current seed</dd></div>
+            <div><dt>L</dt><dd>Like (keep)</dd></div>
+            <div><dt>D</dt><dd>Dislike (pass) and advance</dd></div>
+          </dl>
+        </article>
+
+        <article class="help-block">
+          <h2>Device</h2>
+          <p>
+            Load a seed by hex or phrase, then <strong>Send</strong>.
+            <strong>Read</strong> asks the RND what’s playing; <strong>Watch</strong> polls for changes.
+          </p>
+          <p>
+            <strong>Live</strong> controls (scale, tonic, volume, reverb) shape the running sound.
+            Changing <em>Scale</em> or <em>Tonic</em> can <strong>lock</strong> those choices on the hardware —
+            Search always assumes unlocked, so predictions may diverge. Power-cycle the RND to clear locks.
+          </p>
+          <p>
+            <strong>Reverb</strong> applies on the RND’s stereo mix out only. The 4-channel USB audio stems stay dry —
+            audition reverb on headphones / analog mix.
+          </p>
+        </article>
+
+        <article class="help-block">
+          <h2>Library</h2>
+          <p>
+            Hearts and thumbs-down live in this browser (<code>localStorage</code>).
+            Add notes, filter Liked / Disliked / All, and <strong>Export</strong> / <strong>Import</strong> JSON backups.
+          </p>
+          <p>
+            If you tweak scale, root, or volume before liking, the card keeps <strong>Orig</strong> (seed only)
+            and <strong>Modif</strong> (seed + that mix). Tempo is shown from the seed but isn’t set over MIDI.
+          </p>
+        </article>
+      </div>
+    </section>
   </main>
 
   <div id="toast" class="toast" hidden></div>
 
-  <script src="./js/app.js?v=15" type="module"></script>
+  <script src="./js/app.js?v=16" type="module"></script>
 </body>
 </html>

@@ -53,7 +53,7 @@ function toast(msg) {
   }, 2200);
 }
 
-const PAGES = ["search", "device", "library"];
+const PAGES = ["search", "device", "library", "help"];
 
 function showPage(name) {
   const page = PAGES.includes(name) ? name : "search";
